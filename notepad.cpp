@@ -9,25 +9,33 @@
 #include <QFontDialog>
 #include <QSettings>
 #include <QPushButton>
+#include <QFileInfo>
 
 Notepad::Notepad(){
-    textEdit = new QTextEdit();
-    this->setCentralWidget(textEdit);
+    tabWidget = new QTabWidget();
+    this->setCentralWidget(tabWidget);
+    tabWidget->setTabsClosable(false);
 
+    newDocument();
+
+    newWindowAction = new QAction(tr("&New Tab"), this);
     openAction = new QAction(tr("&Open"), this);
     saveAction = new QAction(tr("&Save"), this);
     saveAsAction = new QAction(tr("&Save as"), this);
     exitAction = new QAction(tr("&Exit"), this);
 
     fileMenu = menuBar() -> addMenu(tr("&File"));
+    fileMenu->addAction(newWindowAction);
     fileMenu->addAction(openAction);
     fileMenu->addAction(saveAction);
     fileMenu->addAction(saveAsAction);
     fileMenu->addSeparator();
     fileMenu->addAction(exitAction);
 
+    connect(newWindowAction, &QAction::triggered, this, &Notepad::newDocument);
+    connect(tabWidget, &QTabWidget::tabCloseRequested, this, &Notepad::closeTab);
     connect(openAction, &QAction::triggered, this, &Notepad::open);
-    connect(saveAction, &QAction::triggered, this , &Notepad::save);
+    connect(saveAction, &QAction::triggered, [this](){save(nullptr);});
     connect(saveAsAction, &QAction::triggered, this, &Notepad::saveAs);
     connect(exitAction, &QAction::triggered, this, &Notepad::quit);
 
@@ -78,79 +86,120 @@ Notepad::Notepad(){
     copyAction->setIcon(QIcon::fromTheme("edit-copy"));
 
     QSettings settings("rishabh-jain89", "UbuntuNotepad");
-    QVariant value = settings.value("editorFont", QApplication::font());
-    textEdit->setFont(value.value<QFont>());
     restoreGeometry(settings.value("geometry").toByteArray());
     restoreState(settings.value("windowState").toByteArray());
+}
+
+void Notepad::newDocument(){
+    QTextEdit* newTab = new QTextEdit();
+    newTab->setAcceptRichText(false);
+    this->tabWidget->addTab(newTab, tr("Untitled"));
+    int currentIndex = tabWidget->count()-1;
+    tabWidget->setCurrentIndex(currentIndex);
+    QSettings settings("rishabh-jain89", "UbuntuNotepad");
+    QVariant value = settings.value("editorFont", QApplication::font());
     QColor textColor = settings.value("textPalette").value<QColor>();
     QColor baseColor = settings.value("themePalette").value<QColor>();
-
-    QPalette p = textEdit->palette();
+    newTab->setFont(value.value<QFont>());
+    QPalette p = newTab->palette();
     if(textColor.isValid()){
         p.setColor(QPalette::Text, textColor);
     }
     if(baseColor.isValid()){
         p.setColor(QPalette::Base, baseColor);
     }
-    textEdit->setPalette(p);
+    newTab->setPalette(p);
+    if(tabWidget->count()>1){
+        tabWidget->setTabsClosable(true);
+    }
+}
 
+bool Notepad::closeTab(int index){
+
+    QTextEdit *currentTabEdit = qobject_cast<QTextEdit*>(this->tabWidget->widget(index));
+    bool done = maybeSave(currentTabEdit);
+    if(done){
+        this->tabWidget->removeTab(index);
+        delete currentTabEdit;
+        if(tabWidget->count() == 1){
+            tabWidget->setTabsClosable(false);
+        }
+        return true;
+    }
+    else{
+        return false;
+    }
 }
 
 void Notepad::open(){
-    QString fileName = QFileDialog::getOpenFileName(this, tr("&Open File"));
+    QString filePath = QFileDialog::getOpenFileName(this, tr("&Open File"));
 
-    if(fileName.isEmpty()){
+    if(filePath.isEmpty()){
         return ;
     }
 
-    QFile file(fileName);
+    QFile file(filePath);
     if(!file.open(QIODevice::ReadOnly | QIODevice::Text)){
         return ;
     }
 
+    newDocument();
+    QTextEdit *currentTabEdit = qobject_cast<QTextEdit*>(this->tabWidget->currentWidget());
     QTextStream in(&file);
     QString text = in.readAll();
-    textEdit->setText(text);
+    currentTabEdit->setText(text);
     file.close();
 
-    this->currentFile = fileName;
-    setWindowTitle(currentFile);
+    currentTabEdit->setProperty("filePath", filePath);
+
+    QFileInfo fileInfo(filePath);
+    tabWidget->setTabText(tabWidget->currentIndex(), fileInfo.fileName());
+    currentTabEdit->document()->setModified(false);
 }
 
-bool Notepad::save(){
-    QString fileName;
-    if(currentFile.isEmpty()){
-        fileName = QFileDialog::getSaveFileName(this, tr("&Save File"));
-        this->currentFile = fileName;
+bool Notepad::save(QTextEdit *editor){
+    QTextEdit *currentTabEdit = editor== nullptr?qobject_cast<QTextEdit*>(this->tabWidget->currentWidget()):editor;
+    QString filePath;
+    if(currentTabEdit->property("filePath").toString().isEmpty()){
+        filePath = QFileDialog::getSaveFileName(this, tr("&Save File"));
+        currentTabEdit->setProperty("filePath", filePath);
     }
     else{
-        fileName = currentFile;
+        filePath = currentTabEdit->property("filePath").toString();
     }
 
-    if(fileName.isEmpty()){
+    if(filePath.isEmpty()){
         return false;
     }
 
-    QFile file(fileName);
+    QFile file(filePath);
     if(!file.open(QIODevice::WriteOnly | QIODevice::Text)){
         return false;
     }
 
     QTextStream out(&file);
-    out<<textEdit->toPlainText();
+    out<<currentTabEdit->toPlainText();
+    QFileInfo fileInfo(filePath);
+    tabWidget->setTabText(tabWidget->currentIndex(), fileInfo.fileName());
+    currentTabEdit->document()->setModified(false);
     file.close();
-    setWindowTitle(currentFile);
-    textEdit->document()->setModified(false);
     return true;
 }
 
 bool Notepad::saveAs(){
-    QString fileName = QFileDialog::getSaveFileName(this, tr("&Save As"));
-    if(fileName.isEmpty()){
+    QTextEdit *currentTabEdit = qobject_cast<QTextEdit*>(this->tabWidget->currentWidget());
+    QString filePath = QFileDialog::getSaveFileName(this, tr("&Save As"));
+    QString temp = currentTabEdit->property("filePath").toString();
+    if(filePath.isEmpty()){
         return false;
     }
-    this->currentFile = fileName;
-    bool saved = save();
+    currentTabEdit->setProperty("filePath", filePath);
+    bool saved = save(nullptr);
+    if(!saved){
+        currentTabEdit->setProperty("filePath", temp);
+        QFileInfo fileInfo(temp);
+        tabWidget->setTabText(tabWidget->currentIndex(), fileInfo.fileName());
+    }
     return saved;
 }
 
@@ -159,7 +208,8 @@ void Notepad::quit(){
 }
 
 void Notepad::copy(){
-    textEdit->copy();
+    QTextEdit *currentEditor = qobject_cast<QTextEdit*>(this->tabWidget->currentWidget());
+    currentEditor->copy();
 }
 
 void Notepad::find(){
@@ -170,10 +220,11 @@ void Notepad::find(){
 void Notepad::findNext(){
     QString searchString = this->findReplaceDialog->searchInput->text();
     if(!searchString.isEmpty()){
-        bool found = textEdit->find(searchString);
+        QTextEdit *currentEditor = qobject_cast<QTextEdit*>(this->tabWidget->currentWidget());
+        bool found = currentEditor>find(searchString);
         if(!found){
-            textEdit->moveCursor(QTextCursor::Start);
-            if(!textEdit->find(searchString)){
+            currentEditor->moveCursor(QTextCursor::Start);
+            if(!currentEditor->find(searchString)){
                 QMessageBox::information(this, tr("Find"), tr("Text Not Found."));
             }
         }
@@ -183,10 +234,11 @@ void Notepad::findNext(){
 void Notepad::findPrev() {
     QString searchString = this->findReplaceDialog->searchInput->text();
     if(!searchString.isEmpty()){
-        bool found = textEdit->find(searchString, QTextDocument::FindBackward);
+        QTextEdit *currentEditor = qobject_cast<QTextEdit*>(this->tabWidget->currentWidget());
+        bool found = currentEditor->find(searchString, QTextDocument::FindBackward);
         if(!found){
-            textEdit->moveCursor(QTextCursor::End);
-            if(!textEdit->find(searchString, QTextDocument::FindBackward)){
+            currentEditor->moveCursor(QTextCursor::End);
+            if(!currentEditor->find(searchString, QTextDocument::FindBackward)){
                 QMessageBox::information(this, tr("Find"), tr("Text Not Found."));
             }
         }
@@ -196,13 +248,14 @@ void Notepad::findPrev() {
 void Notepad::replace(){
     QString replaceString = this->findReplaceDialog->replaceInput->text();
 
-    QTextCursor cursor = textEdit->textCursor();
+    QTextEdit *currentEditor = qobject_cast<QTextEdit*>(this->tabWidget->currentWidget());
+    QTextCursor cursor = currentEditor->textCursor();
     QString findString = this->findReplaceDialog->searchInput->text();
     if(!cursor.hasSelection()){
         findNext();
     }
     if(cursor.selectedText() == findString){
-        textEdit->insertPlainText(replaceString);
+        currentEditor->insertPlainText(replaceString);
         findNext();
     }
 }
@@ -210,63 +263,60 @@ void Notepad::replace(){
 void Notepad::replaceAll() {
     QString findString = this->findReplaceDialog->searchInput->text();
     QString replaceString = this->findReplaceDialog->replaceInput->text();
-    QTextCursor cursor = textEdit->textCursor();
-    textEdit->moveCursor(QTextCursor::Start);
-    while(textEdit->find(findString)){
-        textEdit->insertPlainText(replaceString);
+    QTextEdit *currentEditor = qobject_cast<QTextEdit*>(this->tabWidget->currentWidget());
+    QTextCursor cursor = currentEditor->textCursor();
+    currentEditor->moveCursor(QTextCursor::Start);
+    while(currentEditor->find(findString)){
+        currentEditor->insertPlainText(replaceString);
     }
-    textEdit->setTextCursor(cursor);
+    currentEditor->setTextCursor(cursor);
 }
 
 void Notepad::closeEvent(QCloseEvent* event){
     QSettings settings("rishabh-jain89", "UbuntuNotepad");
     settings.setValue("geometry",saveGeometry());
     settings.setValue("windowState", saveState());
-    settings.setValue("themePalette", textEdit->palette().color(QPalette::Base));
-    settings.setValue("textPalette", textEdit->palette().color(QPalette::Text));
-    bool modified = textEdit->document()->isModified();
-    if(modified) {
-        QMessageBox::StandardButton reply;
-        reply = QMessageBox::question(this, "Save Changes?", "Do you want to save the modified changes?",
-                                     QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-        if (reply == QMessageBox::Save){
-            bool saved = save();
-            if(saved){
-                event->accept();
-            }
-            else {
-                event->ignore();
-            }
-        }
-        else if( reply == QMessageBox::Discard){
-            event->accept();
-        }
-        else{
+    QTextEdit *currentEditor = qobject_cast<QTextEdit*>(this->tabWidget->currentWidget());
+    if(currentEditor != nullptr){
+        settings.setValue("themePalette", currentEditor->palette().color(QPalette::Base));
+        settings.setValue("textPalette", currentEditor->palette().color(QPalette::Text));
+    }
+    int totalTabs = tabWidget -> count();
+    for(int i=totalTabs-1;i>=0;i--){
+        bool status = closeTab(i);
+        if(!status){
             event->ignore();
+            return ;
         }
     }
-    else {
-        event->accept();
-    }
+    event->accept();
 }
 
 void Notepad::selectFont(){
     bool ok ;
-    QFont font = QFontDialog::getFont(&ok, textEdit->font(), this);
+    QTextEdit *currentEdit = qobject_cast<QTextEdit*>(this->tabWidget->currentWidget());
+    QFont font = QFontDialog::getFont(&ok, currentEdit->font(), this);
     if(ok){
-        textEdit->setFont(font);
+        int totalTabs = tabWidget->count();
+        for(int i=0;i<totalTabs;i++){
+            QTextEdit *currentTab = qobject_cast<QTextEdit*>(this->tabWidget->widget(i));
+            currentTab->setFont(font);
+        }
         QSettings settings("rishabh-jain89", "UbuntuNotepad");
         settings.setValue("editorFont", font);
     }
-    textEdit->document()->setModified(false);
 }
 
 void Notepad::selectColor() {
     QColor color = QColorDialog::getColor(Qt::white, this, tr("Select Text Color"));
     if(color.isValid()){
-        textEdit->setTextColor(color);
+        int totalTabs = tabWidget->count();
+        for(int i=0;i<totalTabs;i++){
+            QTextEdit *currentTab = qobject_cast<QTextEdit*>(this->tabWidget->widget(i));
+            currentTab->setTextColor(color);
+            currentTab->document()->setModified(false);
+        }
     }
-    textEdit->document()->setModified(false);
 }
 
 void Notepad::selectTheme() {
@@ -279,19 +329,52 @@ void Notepad::selectTheme() {
         int transparency = 127;
         QColor inverseColor(r, g, b, transparency);
 
-        QPalette p = textEdit->palette();
-        p.setColor(QPalette::Base, bgColor);
-        p.setColor(QPalette::Text, inverseColor);
-        textEdit->setPalette(p);
+        int totalTabs = tabWidget->count();
+        for(int i=0;i<totalTabs;i++){
+            QTextEdit *currentTab = qobject_cast<QTextEdit*>(this->tabWidget->widget(i));
+            QPalette p = currentTab->palette();
+            p.setColor(QPalette::Base, bgColor);
+            p.setColor(QPalette::Text, inverseColor);
+            currentTab->setPalette(p);
+            currentTab->document()->setModified(false);
+        }
     }
-    textEdit->document()->setModified(false);
 }
 
 void Notepad::resetTheme() {
-    textEdit->setPalette(QApplication::palette());
-    textEdit->document()->setModified(false);
+    int totalTabs = tabWidget->count();
+    for(int i=0;i<totalTabs;i++){
+        QTextEdit *currentTab = qobject_cast<QTextEdit*>(this->tabWidget->widget(i));
+        currentTab->setPalette(QApplication::palette());
+        currentTab->document()->setModified(false);
+    }
 }
 
 void Notepad::about() {
     QMessageBox::information(this, tr("About"), tr("Made by Rishabh Jain \nGithub Profile:"));
+}
+
+bool Notepad::maybeSave(QTextEdit *editor) {
+    bool modified = editor->document()->isModified();
+    if(modified) {
+        QMessageBox::StandardButton reply;
+        reply = QMessageBox::question(this, "Save Changes?", "Do you want to save the modified changes?",
+                                      QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+        if (reply == QMessageBox::Save){
+            bool saved = save(editor);
+            if(saved){
+                return true;
+            }
+            else {
+                return false;
+            }
+        }
+        else if( reply == QMessageBox::Discard){
+            return true;
+        }
+        else{
+            return false;
+        }
+    }
+    return true;
 }

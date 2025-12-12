@@ -10,6 +10,7 @@
 #include <QFontDialog>
 #include <QInputDialog>
 #include <QColorDialog>
+#include <QTabWidget>
 
 class FindReplaceDialog;
 
@@ -18,8 +19,10 @@ class Notepad: public QMainWindow {
 public:
     Notepad();
 private slots:
+    void newDocument();
+    bool closeTab(int index);
     void open();
-    bool save();
+    bool save(QTextEdit *editor);
     bool saveAs();
     void quit();
 
@@ -36,10 +39,13 @@ private slots:
     void resetTheme();
 
     void about();
+
+    bool maybeSave(QTextEdit *editor);
 private:
-    QTextEdit *textEdit;
+    QTabWidget *tabWidget;
 
     QMenu *fileMenu;
+    QAction *newWindowAction;
     QAction *openAction;
     QAction *saveAction;
     QAction *saveAsAction;
@@ -57,8 +63,6 @@ private:
 
     QMenu *helpMenu;
     QAction *aboutAction;
-
-    QString currentFile;
 
     FindReplaceDialog * findReplaceDialog;
 protected :
